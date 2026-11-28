@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Copyright (C) 2018-2020 Oplus. All rights reserved.
+
+config OPLUS_PORT
+	bool "oplus port"
+	default n
+	help
+	 This will allow all OPLUS Feature to be build
+
+config OPLUS_OPROJECT
+	bool "oplus project"
+	default y if OPLUS_PORT
+	help
+	 define this config to define oplus project
+	  
+config OPLUS_STUB_NODES
+	bool "oplus missing nodes stubs"
+	depends on OPLUS_PORT
+	default y
+	help
+	 Select this to enable dummy stubs for missing oplus procfs and sysfs nodes
+
+config OPLUS_MUNCH_OVNET
+	bool "Experimental Oplus virtual network driver for Xiaomi munch"
+	depends on OPLUS_PORT && BOARD_MUNCH && INET && IPV6 && NETFILTER_INGRESS
+	default n
+	help
+	  Build the ovnet rtnetlink link type for compatibility testing.
+	  No virtual interfaces are created by default.
+
+config OPLUS_MUNCH_FRAME_TIMING
+	bool "Oplus Frame Boost V1 timing on Xiaomi munch"
+	depends on OPLUS_STUB_NODES && BOARD_MUNCH
+	default y
+	help
+	  Track the Frame Boost timing interface used by SurfaceFlinger and
+	  report the display mode supplied by the primary DSI display driver.
+	  It exposes the last vote and transition count to root in procfs.
+	  Frequency selection and task placement remain with the native scheduler.
+
+config OPLUS_MUNCH_HORAE_SHELL
+	bool "Horae shell temperature input on Xiaomi munch"
+	depends on OPLUS_STUB_NODES && BOARD_MUNCH && THERMAL
+	default n
+	help
+	  Expose donor shell temperatures in millidegrees through procfs
+	  and three virtual thermal zones with zero trips.
+	  Requires a calibrated Horae userspace producer for this board.
+	  Keep this disabled if the ROM only has the original battery fallback.
+
+config OPLUS_MUNCH_DYNAMIC_READAHEAD
+	bool "Memory pressure readahead for cached apps on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_PORT
+	default y
+	help
+	  Add an opt-in readahead limit for cached Android tasks while free
+	  memory is near allocator reserves. The 4.19 implementation uses the
+	  native ondemand readahead path and starts disabled at runtime.
+	  Foreground, real-time and explicitly sequential mmap reads retain
+	  the original windows.
+
+config OPLUS_MUNCH_SIGKILL_DIAGNOSIS
+	bool "Oplus SIGKILL diagnostics on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_STUB_NODES
+	default y
+	help
+	  Record the last 20 successful self and same-app SIGKILL submissions.
+	  The Android Oplus vendor hook is replaced by the existing 4.19
+	  signal delivery path. The history is readable by root.
+	  This diagnostic records metadata without changing signal delivery.
+
+config OPLUS_MUNCH_MEMORY_INFO
+	bool "Oplus foreground UID and memory diagnostics on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_STUB_NODES
+	default y
+	help
+	  Add the foreground UID control and a read-only Ki memory snapshot.
+	  The snapshot uses native VM counters and kswapd wake/sleep sites.
+	  The foreground UID can exempt an app from optional dynamic readahead.
+
+config OPLUS_MUNCH_FREQ_INFO
+	bool "CPU frequency policy snapshot on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_STUB_NODES && CPU_FREQ && PROC_FS
+	default y
+	help
+	  Reports the active CPU frequency limits and last reported rate.
+
+config OPLUS_MUNCH_FRAGMENTATION
+	bool "Oplus fragmentation reporting on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_STUB_NODES && PROC_FS
+	default y
+	help
+	  Expose the live buddy allocator fragmentation score in the Oplus
+	  fragmentation_index format.
+
+config OPLUS_MUNCH_KSWAPD_NICE
+	bool "Oplus kswapd priority control on Xiaomi munch"
+	depends on BOARD_MUNCH && OPLUS_STUB_NODES && PROC_FS
+	default y
+	help
+	  Report and optionally adjust the native kswapd0 scheduling priority
+	  through the Oplus procfs interface. Boot priority is unchanged.
+
+config OPLUS_MUNCH_MIDAS_RASM
+	bool "Oplus Midas RASM resume notifications on Xiaomi munch"
+	depends on OPLUS_PORT && BOARD_MUNCH && SUSPEND
+	default y
+	help
+	  Report the suspend and resume timestamps in the donor RASM
+	  uevent format. This does not register the Midas ioctl device.
+
+config OPLUS_MUNCH_HANS_GENL
+	bool "Oplus HANS loopback transport test on Xiaomi munch"
+	depends on OPLUS_PORT && BOARD_MUNCH && NET
+	default y
+	help
+	  Build the HANS v1 generic netlink loopback test. Register the
+	  family only with munch_hans_genl.enable_loopback=1 at boot.
