@@ -1231,8 +1231,36 @@ SYSCALL_DEFINE3(madvise, unsigned long, start, size_t, len_in, int, behavior)
 	return do_madvise(current->mm, start, len_in, behavior);
 }
 
+#ifdef CONFIG_OPLUS_MUNCH_MEMORY_INFO
+static bool munch_protect_foreground_pageout;
+module_param_named(munch_protect_foreground_pageout,
+		   munch_protect_foreground_pageout, bool, 0600);
+MODULE_PARM_DESC(munch_protect_foreground_pageout,
+		 "Reject remote MADV_PAGEOUT for the registered foreground UID");
+#endif
+
+static bool munch_remote_pageout_protected(struct task_struct *task,
+					struct mm_struct *mm, int behavior)
+{
+#ifdef CONFIG_OPLUS_MUNCH_MEMORY_INFO
+	bool protect;
+
+	if (behavior != MADV_PAGEOUT || mm == current->mm ||
+	    !READ_ONCE(munch_protect_foreground_pageout))
+		return false;
+	/* A task reference does not pin its replaceable credentials. */
+	rcu_read_lock();
+	protect = munch_uid_is_foreground(task_uid(task));
+	rcu_read_unlock();
+	return protect;
+#else
+	return false;
+#endif
+}
+
 /* Perform an madvise operation over a vector of addresses and lengths. */
-static ssize_t vector_madvise(struct mm_struct *mm, struct iov_iter *iter,
+static ssize_t vector_madvise(struct task_struct *task, struct mm_struct *mm,
+			      struct iov_iter *iter,
 			      int behavior)
 {
 	ssize_t ret = 0;
@@ -1241,6 +1269,11 @@ static ssize_t vector_madvise(struct mm_struct *mm, struct iov_iter *iter,
 	total_len = iov_iter_count(iter);
 
 	while (iov_iter_count(iter)) {
+		/* Stop between ranges if the cached app moved to foreground. */
+		if (munch_remote_pageout_protected(task, mm, behavior)) {
+			ret = -EAGAIN;
+			break;
+		}
 		iovec = iov_iter_iovec(iter);
 		ret = do_madvise(mm, (unsigned long)iovec.iov_base,
 				 iovec.iov_len, behavior);
@@ -1254,13 +1287,6 @@ static ssize_t vector_madvise(struct mm_struct *mm, struct iov_iter *iter,
 	return ret;
 }
 
-#ifdef CONFIG_OPLUS_MUNCH_MEMORY_INFO
-static bool munch_protect_foreground_pageout;
-module_param_named(munch_protect_foreground_pageout,
-		   munch_protect_foreground_pageout, bool, 0600);
-MODULE_PARM_DESC(munch_protect_foreground_pageout,
-		 "Reject remote MADV_PAGEOUT for the registered foreground UID");
-#endif
 
 SYSCALL_DEFINE5(process_madvise, int, pidfd, const struct iovec __user *, vec,
 		size_t, vlen, int, behavior, unsigned int, flags)
@@ -1330,16 +1356,7 @@ SYSCALL_DEFINE5(process_madvise, int, pidfd, const struct iovec __user *, vec,
 		goto release_mm;
 	}
 
-#ifdef CONFIG_OPLUS_MUNCH_MEMORY_INFO
-	if (behavior == MADV_PAGEOUT && mm != current->mm &&
-	    READ_ONCE(munch_protect_foreground_pageout) &&
-	    munch_uid_is_foreground(task_uid(task))) {
-		ret = -EAGAIN;
-		goto release_mm;
-	}
-#endif
-
-	ret = vector_madvise(mm, &iter, behavior);
+	ret = vector_madvise(task, mm, &iter, behavior);
 
 release_mm:
 	mmput(mm);

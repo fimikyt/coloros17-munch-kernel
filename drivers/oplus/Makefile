@@ -14,4 +14,5 @@ obj-$(CONFIG_OPLUS_MUNCH_FRAGMENTATION) += munch_fragmentation.o
 obj-$(CONFIG_OPLUS_MUNCH_KSWAPD_NICE) += munch_kswapd.o
 obj-$(CONFIG_OPLUS_MUNCH_MIDAS_RASM) += munch_midas_rasm.o
 endif
-obj-$(CONFIG_OPLUS_MUNCH_HANS_GENL) += munch_hans_genl.o
+obj-$(CONFIG_OPLUS_MUNCH_HANS_GENL) += munch_hans_genl.o munch_hans_network.o
+obj-$(CONFIG_OPLUS_MUNCH_MIDAS_NATIVE) += midas_native/

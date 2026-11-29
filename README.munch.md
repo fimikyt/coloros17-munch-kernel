@@ -9,3 +9,7 @@ BakaSU sources: https://github.com/Baka-SU/BakaSU at 57b2db6076f439cfd489f145764
 Build #19 is experimental. Full donor HybridSwap/HANS/Midas/EAS compatibility and stable behavior across all ColorOS ports have not been established. No claim of a complete donor port is made.
 
 Target device: POCO F4 (munch), not POCO F5 (marble).
+
+## Midas/HANS experimental integration, 2026-11-29
+
+`e404-midas-hans-test.config` matches the new isolated test build. Its local build counter is #2; it does not imply a downgrade from the older build #21. Unified Midas CPU/memory/OCH and HANS transport, Binder/signal/UID/network adaptations are included. HANS remains opt-in. Memory units, donor ABI interoperability, and full device stability are not yet validated. See Documentation/munch-component-status.md and status notes.

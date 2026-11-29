@@ -12,12 +12,35 @@
 #include <linux/of.h>
 #include <linux/pm_wakeup.h>
 #include <linux/delay.h>
+#include <linux/atomic.h>
 
 #define PROC_AWAKE_ID 12 /* 12th bit */
 #define SMP2P_SLEEPSTATE_TIME CONFIG_SMP2P_SLEEPSTATE_TIME
 #define AWAKE_BIT BIT(PROC_AWAKE_ID)
 struct qcom_smem_state *smem_state;
 static struct wakeup_source *notify_ws;
+static atomic64_t sleepstate_irqs = ATOMIC64_INIT(0);
+static atomic64_t sleepstate_suspend_irqs = ATOMIC64_INIT(0);
+static atomic64_t sleepstate_prepares = ATOMIC64_INIT(0);
+static bool sleepstate_suspending;
+
+static ssize_t munch_sleep_stats_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE,
+		"irq_total %lld\nsuspend_window_irqs %lld\nsuspend_prepares %lld\n",
+		(long long)atomic64_read(&sleepstate_irqs),
+		(long long)atomic64_read(&sleepstate_suspend_irqs),
+		(long long)atomic64_read(&sleepstate_prepares));
+}
+static DEVICE_ATTR_RO(munch_sleep_stats);
+static struct attribute *sleepstate_attrs[] = {
+	&dev_attr_munch_sleep_stats.attr,
+	NULL,
+};
+static const struct attribute_group sleepstate_attr_group = {
+	.attrs = sleepstate_attrs,
+};
 
 /**
  * sleepstate_pm_notifier() - PM notifier callback function.
@@ -33,10 +56,13 @@ static int sleepstate_pm_notifier(struct notifier_block *nb,
 {
 	switch (event) {
 	case PM_SUSPEND_PREPARE:
+		atomic64_inc(&sleepstate_prepares);
+		WRITE_ONCE(sleepstate_suspending, true);
 		usleep_range(10000, 10500); /* Tuned based on SMP2P latencies */
 		break;
 
 	case PM_POST_SUSPEND:
+		WRITE_ONCE(sleepstate_suspending, false);
 		break;
 	}
 
@@ -50,6 +76,9 @@ static struct notifier_block sleepstate_pm_nb = {
 
 static irqreturn_t smp2p_sleepstate_handler(int irq, void *ctxt)
 {
+	atomic64_inc(&sleepstate_irqs);
+	if (READ_ONCE(sleepstate_suspending))
+		atomic64_inc(&sleepstate_suspend_irqs);
 	__pm_wakeup_event(notify_ws, 100);
 	return IRQ_HANDLED;
 }
@@ -74,14 +103,14 @@ static int smp2p_sleepstate_probe(struct platform_device *pdev)
 
 	notify_ws = wakeup_source_register(&pdev->dev, "smp2p-sleepstate");
 	if (!notify_ws) {
-		return -ENOMEM;
+		ret = -ENOMEM;
 		goto err_ws;
 	}
 
 	irq = of_irq_get_byname(node, "smp2p-sleepstate-in");
 	if (irq <= 0) {
 		dev_err(dev, "failed to get irq for smp2p_sleep_state\n");
-		ret = -EPROBE_DEFER;
+		ret = irq ? irq : -EINVAL;
 		goto err;
 	}
 	dev_dbg(dev, "got smp2p-sleepstate-in irq %d\n", irq);
@@ -93,6 +122,9 @@ static int smp2p_sleepstate_probe(struct platform_device *pdev)
 		dev_err(dev, "fail to register smp2p threaded_irq=%d\n", irq);
 		goto err;
 	}
+	ret = devm_device_add_group(dev, &sleepstate_attr_group);
+	if (ret)
+		dev_warn(dev, "sleep statistics unavailable: %d\n", ret);
 	return 0;
 err:
 	wakeup_source_unregister(notify_ws);

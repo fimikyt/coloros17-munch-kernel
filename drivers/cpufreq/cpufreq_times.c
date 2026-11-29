@@ -13,6 +13,10 @@
  *
  */
 
+/* Native accounting producer for the optional Midas adapter. */
+#define CREATE_TRACE_POINTS
+#include <trace/events/munch_midas.h>
+
 #include <linux/cpufreq.h>
 #include <linux/cpufreq_times.h>
 #include <linux/hashtable.h>
@@ -411,6 +415,7 @@ void cpufreq_acct_update_power(struct task_struct *p, u64 cputime)
 		return;
 
 	state = freqs->offset + READ_ONCE(freqs->last_index);
+	trace_munch_midas_task_time(cputime, p, state);
 
 	spin_lock_irqsave(&task_time_in_state_lock, flags);
 	if ((state < p->max_state || !cpufreq_task_times_realloc_locked(p)) &&

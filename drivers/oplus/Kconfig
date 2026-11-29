@@ -116,3 +116,13 @@ config OPLUS_MUNCH_HANS_GENL
 	help
 	  Build the HANS v1 generic netlink loopback test. Register the
 	  family only with munch_hans_genl.enable_loopback=1 at boot.
+
+config OPLUS_MUNCH_MIDAS_NATIVE
+	bool "Experimental native Midas v2 CPU/memory device for munch"
+	depends on BOARD_MUNCH && OPLUS_PORT && CPU_FREQ_TIMES && QCOM_KGSL=y
+	depends on !OPLUS_MUNCH_MIDAS_RASM
+	default n
+	help
+	  Build the native 64-bit Midas mmap/ioctl adapter and real CPU,
+	  memory and CPU policy accounting. Requires runtime ABI validation.
+	  Disable the standalone RASM implementation to avoid duplicate devices.

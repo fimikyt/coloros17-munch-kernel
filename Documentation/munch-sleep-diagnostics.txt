@@ -1,0 +1,17 @@
+E404 munch sleep diagnostics
+===========================
+
+Read /sys/bus/platform/devices/*/munch_sleep_stats before and after an
+unplugged screen-off interval. The values are cumulative since driver probe.
+
+irq_total: total SMP2P sleepstate interrupts handled.
+suspend_window_irqs: interrupts between PM_SUSPEND_PREPARE and PM_POST_SUSPEND.
+suspend_prepares: attempts that reached the prepare notifier, not successful
+entries into hardware sleep. Compare with /sys/power/suspend_stats/success.
+
+The interrupt wakeup timeout remains 100 ms. These counters do not prove
+that a given interrupt caused battery drain. Compare deltas with screen-off
+uptime, battery charge counter and subsystem sleep statistics.
+
+Probe failure now unregisters the PM notifier when wakeup source allocation
+fails, and propagates IRQ lookup errors rather than retrying all errors.

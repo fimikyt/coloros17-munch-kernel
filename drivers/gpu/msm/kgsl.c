@@ -976,6 +976,20 @@ struct kgsl_process_private *kgsl_process_private_find(pid_t pid)
 	return private;
 }
 
+#ifdef CONFIG_OPLUS_MUNCH_MIDAS_NATIVE
+unsigned long munch_midas_gpu_bytes(pid_t pid)
+{
+	struct kgsl_process_private *p = kgsl_process_private_find(pid);
+	unsigned long bytes = 0;
+
+	if (p) {
+		bytes = atomic_long_read(&p->stats[KGSL_MEM_ENTRY_KERNEL].cur);
+		kgsl_process_private_put(p);
+	}
+	return bytes;
+}
+#endif
+
 static struct kgsl_process_private *kgsl_process_private_new(
 		struct kgsl_device *device)
 {

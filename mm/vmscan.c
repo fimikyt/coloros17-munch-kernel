@@ -184,6 +184,48 @@ int vm_swappiness = 100;
 #ifdef CONFIG_OPLUS_MUNCH_KSWAPD_NICE
 static int munch_direct_swappiness = -1;
 static int munch_kswapd_swappiness = -1;
+/* Adapted from Oplus zram_opt dynamic file-cache thresholds (2020-2022).
+ * Opt-in: retain native reclaim until thresholds and values are configured.
+ */
+static bool munch_dynamic_swappiness;
+static unsigned int munch_swap_file_high_mb;
+static unsigned int munch_swap_file_low_mb;
+static int munch_swap_high_swappiness = -1;
+static int munch_swap_low_swappiness = -1;
+module_param_named(munch_dynamic_swappiness, munch_dynamic_swappiness, bool, 0600);
+module_param_named(munch_swap_file_high_mb, munch_swap_file_high_mb, uint, 0600);
+module_param_named(munch_swap_file_low_mb, munch_swap_file_low_mb, uint, 0600);
+module_param_named(munch_swap_high_swappiness, munch_swap_high_swappiness, int, 0600);
+module_param_named(munch_swap_low_swappiness, munch_swap_low_swappiness, int, 0600);
+MODULE_PARM_DESC(munch_dynamic_swappiness, "Opt-in file-cache based kswapd swappiness");
+MODULE_PARM_DESC(munch_swap_file_high_mb, "High file LRU threshold in MiB (zero disables tier)");
+MODULE_PARM_DESC(munch_swap_file_low_mb, "Low file LRU threshold in MiB (zero disables tier)");
+MODULE_PARM_DESC(munch_swap_high_swappiness, "High file-cache tier swappiness, 0-200");
+MODULE_PARM_DESC(munch_swap_low_swappiness, "Low file-cache tier swappiness, 0-200");
+
+static int munch_file_cache_swappiness(int fallback)
+{
+	unsigned long file_mb;
+	unsigned int high = READ_ONCE(munch_swap_file_high_mb);
+	unsigned int low = READ_ONCE(munch_swap_file_low_mb);
+	int value;
+
+	if (!READ_ONCE(munch_dynamic_swappiness))
+		return fallback;
+	/* Reject reversed tiers, including intermediate userspace updates. */
+	if (high && low && high <= low)
+		return fallback;
+	file_mb = (global_node_page_state(NR_ACTIVE_FILE) +
+		   global_node_page_state(NR_INACTIVE_FILE)) >> (20 - PAGE_SHIFT);
+	value = READ_ONCE(munch_swap_high_swappiness);
+	if (high && file_mb >= high && value >= 0 && value <= 200)
+		return value;
+	value = READ_ONCE(munch_swap_low_swappiness);
+	if (low && file_mb >= low && value >= 0 && value <= 200)
+		return value;
+	return fallback;
+}
+
 
 module_param_named(munch_direct_swappiness, munch_direct_swappiness, int, 0600);
 module_param_named(munch_kswapd_swappiness, munch_kswapd_swappiness, int, 0600);
@@ -2511,9 +2553,13 @@ static int reclaim_swappiness(struct mem_cgroup *memcg, struct scan_control *sc)
 	int override = current_is_kswapd() ? READ_ONCE(munch_kswapd_swappiness) :
 					    READ_ONCE(munch_direct_swappiness);
 
-	if (base && global_reclaim(sc) && (!memcg || mem_cgroup_is_root(memcg)) &&
-	    override >= 0 && override <= 200)
-		return override;
+	if (base && global_reclaim(sc) && (!memcg || mem_cgroup_is_root(memcg))) {
+		int selected = override >= 0 && override <= 200 ? override : base;
+
+		if (current_is_kswapd())
+			selected = munch_file_cache_swappiness(selected);
+		return selected;
+	}
 #endif
 	return base;
 }

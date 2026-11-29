@@ -39,6 +39,7 @@
  * ...
  */
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+#include <linux/oplus_munch_hans.h>
 #include <linux/percpu.h>
 #include <linux/proc_fs.h>
 #include <linux/fdtable.h>
@@ -2556,6 +2557,26 @@ static int binder_proc_transaction(struct binder_transaction *t,
 	bool skip = false;
 	struct binder_transaction *t_outdated = NULL;
 
+#ifdef CONFIG_OPLUS_MUNCH_HANS_GENL
+	char hans_rpc[140] = {};
+
+	munch_hans_cpuctl_binder(proc->tsk, oneway);
+	if (oneway && munch_hans_has_peer() && READ_ONCE(proc->is_frozen)) {
+		unsigned char parcel[140];
+		size_t bytes = min_t(size_t, sizeof(parcel), t->buffer->data_size);
+		unsigned int offset, n = 0;
+		if (bytes > 16 && !binder_alloc_copy_from_buffer(&proc->alloc,
+				parcel, t->buffer, 0, bytes)) {
+			for (offset = 16; offset + 1 < bytes && n + 1 < sizeof(hans_rpc); offset += 2) {
+				if (!parcel[offset] && !parcel[offset+1]) break;
+				/* Donor wire field is ASCII; reject non-ASCII tokens. */
+				if (parcel[offset+1] || parcel[offset] < 32 || parcel[offset] > 126) { n=0; break; }
+				hans_rpc[n++] = parcel[offset];
+			}
+			hans_rpc[n] = 0;
+		}
+	}
+#endif
 	BUG_ON(!node);
 	binder_node_lock(node);
 	if (oneway) {
@@ -2569,6 +2590,10 @@ static int binder_proc_transaction(struct binder_transaction *t,
 	if (proc->is_frozen) {
 #if defined(CONFIG_BOARD_MUNCH) && defined(CONFIG_OPLUS_STUB_NODES)
 		munch_binder_count_frozen(oneway);
+
+#ifdef CONFIG_OPLUS_MUNCH_HANS_GENL
+		munch_hans_frozen_binder(proc->tsk, oneway, t->code, hans_rpc);
+#endif
 #endif
 		proc->sync_recv |= !oneway;
 		proc->async_recv |= oneway;
@@ -6446,3 +6471,257 @@ device_initcall(binder_init);
 #include "binder_trace.h"
 EXPORT_TRACEPOINT_SYMBOL_GPL(binder_transaction_received);
 MODULE_LICENSE("GPL v2");
+
+#ifdef CONFIG_OPLUS_MUNCH_HANS_GENL
+/* HANS query adapted from hans_help.c, Copyright (C) 2008-2019 OPLUS Mobile Comm Corp., Ltd. */
+static void get_uid_pid(int *from_pid, int *from_uid, int *to_pid, int *to_uid, struct binder_transaction *tr)
+{
+	/* from pid/uid */
+	*from_pid = -1;
+	*from_uid = tr->sender_euid.val;
+	if (tr->from != NULL && tr->from->task != NULL) {
+		*from_pid = task_tgid_nr(tr->from->task);
+	} else if (tr->from != NULL &&
+		   tr->from->proc != NULL &&
+		   tr->from->proc->tsk != NULL) {
+		*from_pid = task_tgid_nr(tr->from->proc->tsk);
+	} else if (tr->from != NULL && tr->from->proc != NULL) {
+		*from_pid = tr->from->proc->pid;
+	} else if (tr->from != NULL) {
+		*from_pid = tr->from->pid;
+	}
+
+	/* to thread pid/uid */
+	*to_pid = -1;
+	if (tr->to_thread != NULL && tr->to_thread->task != NULL) {
+		*to_pid = task_tgid_nr(tr->to_thread->task);
+	} else if (tr->to_thread != NULL &&
+		   tr->to_thread->proc != NULL &&
+		   tr->to_thread->proc->tsk != NULL) {
+		*to_pid = task_tgid_nr(tr->to_thread->proc->tsk);
+	} else if (tr->to_proc != NULL && tr->to_proc->tsk != NULL) {
+		*to_pid = task_tgid_nr(tr->to_proc->tsk);
+	}
+}
+
+/* Get detail frozen transaction binder info, controled by FW */
+static void hans_check_uid_proc_status_detail(struct binder_proc *proc, int type, int to_uid)
+{
+	struct rb_node *n = NULL;
+	struct binder_thread *thread = NULL;
+	int from_uid = -1;
+	int from_pid = -1;
+	int to_pid = -1;
+	struct binder_transaction *btrans = NULL;
+	bool empty = true;
+	int need_reply = -1;
+	struct binder_work *w = NULL;
+
+	/*check binder_thread/transaction_stack/binder_proc ongoing transaction*/
+	binder_inner_proc_lock(proc);
+	for (n = rb_first(&proc->threads); n != NULL; n = rb_next(n)) {
+		thread = rb_entry(n, struct binder_thread, rb_node);
+		empty = binder_worklist_empty_ilocked(&thread->todo);
+
+		if (thread->task != NULL) {
+			/*has "todo" binder thread in worklist?*/
+			if (!empty) {
+				/*scan thread->todo list*/
+				list_for_each_entry(w, &thread->todo, entry) {
+					btrans = container_of(w, struct binder_transaction, work);
+					if (w != NULL && w->type == BINDER_WORK_TRANSACTION && btrans != NULL) {
+						spin_lock(&btrans->lock);
+						get_uid_pid(&from_pid, &from_uid, &to_pid, &to_uid, btrans);
+						need_reply = (int)(!(btrans->flags & TF_ONE_WAY));
+						if (btrans->to_thread != NULL && btrans->to_thread == thread && (!(btrans->flags & TF_ONE_WAY))) {
+							spin_unlock(&btrans->lock);
+							if (from_uid != to_uid) {
+								binder_inner_proc_unlock(proc);
+								hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_THREAD1", need_reply);
+								return;
+							} else {
+								printk(KERN_ERR "HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
+							}
+						} else if (!(btrans->flags & TF_ONE_WAY)){
+							/*binder thread is full, anyway, there is a sync binder, should unfreeze it*/
+							spin_unlock(&btrans->lock);
+							binder_inner_proc_unlock(proc);
+							hans_report(type, -1, -1, -1, to_uid, "FROZEN_TRANS_THREAD2", 1);
+							return;
+						} else {
+							spin_unlock(&btrans->lock);
+						}
+					} else if (w != NULL && w->type != BINDER_WORK_TRANSACTION_COMPLETE && w->type != BINDER_WORK_NODE) {
+						/* under binder error/dead status, to_proc could be null, user "-1" instead uid/pid */
+						binder_inner_proc_unlock(proc);
+						hans_report(type, -1, -1, -1, to_uid, "FROZEN_TRANS_THREAD3", 1);
+						return;
+					}
+				}
+			}
+
+			/*has transcation in transaction_stack?*/
+			btrans = thread->transaction_stack;
+			if (btrans) {
+				spin_lock(&btrans->lock);
+				if (btrans->to_thread != NULL && btrans->to_thread == thread) {
+					/*only report incoming binder call*/
+					need_reply = (int)(!(btrans->flags & TF_ONE_WAY));
+					get_uid_pid(&from_pid, &from_uid, &to_pid, &to_uid, btrans);
+					spin_unlock(&btrans->lock);
+					if (from_uid != to_uid) {
+						binder_inner_proc_unlock(proc);
+						hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_STACK", need_reply);
+						return;
+					} else {
+						printk(KERN_ERR "HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
+					}
+				} else {
+					spin_unlock(&btrans->lock);
+				}
+			}
+		}
+	}
+
+	/*has "todo" binder proc in worklist*/
+	empty = binder_worklist_empty_ilocked(&proc->todo);
+	if (proc->tsk != NULL && !empty) {
+		list_for_each_entry(w, &proc->todo, entry) {
+			btrans = container_of(w, struct binder_transaction, work);
+			if (w != NULL && w->type == BINDER_WORK_TRANSACTION && btrans != NULL) {
+				spin_lock(&btrans->lock);
+				get_uid_pid(&from_pid, &from_uid, &to_pid, &to_uid, btrans);
+				need_reply = (int)(!(btrans->flags & TF_ONE_WAY));
+				if (btrans->to_thread != NULL && btrans->to_thread == thread && (!(btrans->flags & TF_ONE_WAY))) {
+					spin_unlock(&btrans->lock);
+					if (from_uid != to_uid) {
+						binder_inner_proc_unlock(proc);
+						hans_report(type, from_pid, from_uid, to_pid, to_uid, "FROZEN_TRANS_PROC1", need_reply);
+						return;
+					} else {
+						printk(KERN_ERR "HANS binder: internal uid %d:%d->%d\n", to_uid, from_pid, to_pid);
+					}
+				} else if (!(btrans->flags & TF_ONE_WAY)) {
+					/*binder thread is full, anyway, there is a sync binder, should unfreeze it*/
+					spin_unlock(&btrans->lock);
+					binder_inner_proc_unlock(proc);
+					hans_report(type, -1, -1, -1, to_uid, "FROZEN_TRANS_PROC2", 1);
+					return;
+
+				} else {
+					spin_unlock(&btrans->lock);
+				}
+			} else if (w != NULL && w->type != BINDER_WORK_TRANSACTION_COMPLETE && w->type != BINDER_WORK_NODE) {
+				/* under binder error/dead status, to_proc could be null, user "-1" instead uid/pid */
+				binder_inner_proc_unlock(proc);
+				hans_report(type, -1, -1, -1, to_uid, "FROZEN_TRANS_PROC3", 1);
+				return;
+			}
+		}
+	}
+	binder_inner_proc_unlock(proc);
+}
+
+static void hans_check_uid_proc_status(struct binder_proc *proc,
+				       int type, int uid)
+{
+	struct rb_node *n = NULL;
+	struct binder_thread *thread = NULL;
+	struct binder_transaction *btrans = NULL;
+	bool empty = true;
+	bool found = false;
+	struct binder_work *w = NULL;
+
+	/* check binder_thread/transaction_stack/binder_proc ongoing transaction */
+	binder_inner_proc_lock(proc);
+
+	for (n = rb_first(&proc->threads); n != NULL; n = rb_next(n)) {
+		thread = rb_entry(n, struct binder_thread, rb_node);
+		empty = binder_worklist_empty_ilocked(&thread->todo);
+
+		if (!empty) {
+			/* has "todo" binder thread in worklist? */
+			list_for_each_entry(w, &thread->todo, entry) {
+				if (w != NULL && w->type == BINDER_WORK_TRANSACTION) {
+					btrans = container_of(w, struct binder_transaction, work);
+					if (btrans != NULL && (!(btrans->flags & TF_ONE_WAY))) {
+						found = true;
+						break;
+					}
+				} else if (w != NULL && w->type != BINDER_WORK_TRANSACTION_COMPLETE && w->type != BINDER_WORK_NODE) {
+					found = true;
+					break;
+				}
+			}
+
+			if (found == true) {
+				binder_inner_proc_unlock(proc);
+				hans_report(type, -1, -1, -1, uid, "FROZEN_TRANS_THREAD", 1);
+				return;
+			}
+		}
+
+		/* has transcation in transaction_stack? */
+		btrans = thread->transaction_stack;
+
+		if (btrans) {
+			spin_lock(&btrans->lock);
+			if (btrans->to_thread == thread) {
+				/* only report incoming binder call */
+				spin_unlock(&btrans->lock);
+				binder_inner_proc_unlock(proc);
+				hans_report(type, -1, -1, -1, uid, "FROZEN_TRANS_STACK", 1);
+				return;
+			}
+			spin_unlock(&btrans->lock);
+		}
+
+	}
+
+	/* has "todo" binder proc in worklist */
+	empty = binder_worklist_empty_ilocked(&proc->todo);
+	if (!empty) {
+		list_for_each_entry(w, &proc->todo, entry) {
+			if (w != NULL && w->type == BINDER_WORK_TRANSACTION) {
+				btrans = container_of(w, struct binder_transaction, work);
+				if (btrans != NULL && (!(btrans->flags & TF_ONE_WAY))) {
+					found = true;
+					break;
+				}
+			} else if (w != NULL && w->type != BINDER_WORK_TRANSACTION_COMPLETE && w->type != BINDER_WORK_NODE) {
+				found = true;
+				break;
+			}
+		}
+
+		if (found == true) {
+			binder_inner_proc_unlock(proc);
+			hans_report(type, -1, -1, -1, uid, "FROZEN_TRANS_PROC", 1);
+			return;
+		}
+	}
+
+	binder_inner_proc_unlock(proc);
+}
+
+int munch_hans_query_uid(unsigned int uid, int type, bool detail)
+{
+	struct binder_proc *proc;
+	if (uid < 10000 || (type != 2 && type != 7))
+		return -EINVAL;
+	mutex_lock(&binder_procs_lock);
+	hlist_for_each_entry(proc, &binder_procs, proc_node) {
+		bool match;
+		if (!proc->tsk) continue;
+		rcu_read_lock();
+		match = __kuid_val(task_uid(proc->tsk)) == uid;
+		rcu_read_unlock();
+		if (match) {
+			if (detail) hans_check_uid_proc_status_detail(proc, type, uid);
+			else hans_check_uid_proc_status(proc, type, uid);
+		}
+	}
+	mutex_unlock(&binder_procs_lock);
+	return 0;
+}
+#endif
