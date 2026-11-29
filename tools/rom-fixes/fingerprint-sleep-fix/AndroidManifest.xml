@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.munch.sleepfix" android:versionCode="3" android:versionName="1.2-test"><uses-sdk android:minSdkVersion="37" android:targetSdkVersion="37"/><application android:allowBackup="false" android:label="Munch Fingerprint Sleep Fix"/></manifest>

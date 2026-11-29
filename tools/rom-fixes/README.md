@@ -1,0 +1,1 @@
+Source scripts and fingerprint/sleep diagnostic helpers. ROM APKs, signing keys, phone logs and proprietary payloads are not published here. This directory does not by itself reproduce the complete All-in-One ZIP. Dolby DMS recovery script is historical and is not bundled by All-in-One 1.10.13.
